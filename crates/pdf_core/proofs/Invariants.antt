@@ -1,0 +1,89 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.pdf_core.crate.given use
+    byte_absent-given, filter_valid_pages-given, find_pattern-given, match_at-given,
+    neutralize_pdf_key-given, no_inner_slash-given, pick_safe_mask-given, redact_bytes-given
+from Rattle.pdf_core.specs use matches_at, neutralize_inv, redact_inv, valid_pages
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+abbrev pub filter_valid_pages {𝓁} : filter_valid_pages-given {𝓁, _}
+filter_valid_pages = record {
+  loop-p = λ now.
+    now.kept ++ valid_pages now.total_pages now.p-iterator ≡ valid_pages now.total_pages now.requested.now;
+}
+
+abbrev pub byte_absent {𝓁} : byte_absent-given {𝓁, _}
+byte_absent = record {
+  loop-i = λ now. (k : ℕ) → k < now.i → get_elem? now.needle.now k ≢ Some now.byte;
+  loop-i-measure = λ now. length now.needle - now.i;
+}
+
+abbrev pub pick_safe_mask {𝓁} : pick_safe_mask-given {𝓁, _}
+pick_safe_mask = record {
+  loop-c = λ now. now.c ≤ 256;
+  loop-c-measure = λ now. 256 - now.c;
+}
+
+abbrev pub match_at {𝓁} : match_at-given {𝓁, _}
+match_at = record {
+  loop-k = λ now.
+    (now.k ≤ length now.needle.now) ×
+    ((j : ℕ) → j < now.k → get_elem? now.buf.now (now.idx + j) ≡ get_elem? now.needle.now j);
+  loop-k-measure = λ now. length now.needle - now.k;
+}
+
+abbrev pub find_pattern {𝓁} : find_pattern-given {𝓁, _}
+find_pattern = record {
+  loop-i = λ now. (j : ℕ) → j < now.i → ¬ (matches_at now.buf.now j now.needle.now);
+  loop-i-measure = λ now. length now.buf - now.i;
+}
+
+abbrev pub redact_bytes {𝓁} : redact_bytes-given {𝓁, _}
+redact_bytes = record {
+  loop-i = λ now.
+    (now.i ≤ length now.buf.now) ×
+    (length now.out ≡ now.i) ×
+    redact_inv now.out now.buf.now now.needle.now now.mask now.i;
+  loop-i-measure = λ now. length now.buf - now.i;
+  loop-k = λ now.
+    (now.k ≤ length now.needle.now) ×
+    (length now.out ≡ now.i + now.k) ×
+    redact_inv now.out now.buf.now now.needle.now now.mask (now.i + now.k);
+  loop-k-measure = λ now. length now.needle - now.k;
+}
+
+abbrev pub neutralize_pdf_key {𝓁} : neutralize_pdf_key-given {𝓁, _}
+neutralize_pdf_key = record {
+  loop-i = λ now.
+    (now.i ≤ length now.buf.now) ×
+    (length now.out ≡ now.i) ×
+    neutralize_inv now.out now.buf.now now.token.now now.mask now.i;
+  loop-i-measure = λ now. length now.buf - now.i;
+  loop-k = λ now.
+    (1 ≤ now.k) ×
+    (now.k ≤ length now.token.now) ×
+    (length now.out ≡ now.i + now.k) ×
+    (get_elem? now.out now.i ≡ Some 47) ×
+    ((j : ℕ) → now.i + 1 ≤ j → j < now.i + now.k → get_elem? now.out j ≡ Some now.mask) ×
+    neutralize_inv now.out now.buf.now now.token.now now.mask now.i;
+  loop-k-measure = λ now. length now.token - now.k;
+}
+
+abbrev pub no_inner_slash {𝓁} : no_inner_slash-given {𝓁, _}
+no_inner_slash = record {
+  loop-i = λ now. (k : ℕ) → 0 < k → k < now.i → get_elem? now.token.now k ≢ Some 47;
+  loop-i-measure = λ now. length now.token - now.i;
+}

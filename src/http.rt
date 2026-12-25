@@ -1,0 +1,174 @@
+#![dialect(Rust)]
+
+use std::io::{Read, Write};
+use std::net::TcpStream;
+
+pub struct HttpRequest {
+    pub method: String,
+    pub path: String,
+    pub query: String,
+    pub file_sizes: String,
+    pub body: Vec<u8>,
+}
+
+const MAX_HEADER_BYTES: usize = 16_384;
+const MAX_BODY_BYTES: usize = 64 * 1024 * 1024; // 64 MB local limit
+
+fn find_header_end(buf: &[u8]) -> Option<usize> {
+    if buf.len() < 4 {
+        return None;
+    }
+    let mut i = 0;
+    while i + 4 <= buf.len() {
+        if buf[i] == b'\r' && buf[i + 1] == b'\n' && buf[i + 2] == b'\r' && buf[i + 3] == b'\n' {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+pub fn url_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
+                out.push((hi << 4) | lo);
+                i += 3;
+                continue;
+            }
+        } else if bytes[i] == b'+' {
+            out.push(b' ');
+            i += 1;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    if b >= b'0' && b <= b'9' {
+        Some(b - b'0')
+    } else if b >= b'a' && b <= b'f' {
+        Some(b - b'a' + 10)
+    } else if b >= b'A' && b <= b'F' {
+        Some(b - b'A' + 10)
+    } else {
+        None
+    }
+}
+
+pub fn query_param(query: &str, name: &str) -> Option<String> {
+    for pair in query.split('&') {
+        if let Some(eq) = pair.find('=') {
+            if &pair[..eq] == name {
+                return Some(url_decode(&pair[eq + 1..]));
+            }
+        }
+    }
+    None
+}
+
+pub fn read_request(stream: &mut TcpStream) -> Option<HttpRequest> {
+    let mut buf: Vec<u8> = Vec::with_capacity(4096);
+    let mut tmp = [0u8; 8192];
+    let head_end: usize;
+
+    loop {
+        if let Some(end) = find_header_end(&buf) {
+            head_end = end;
+            break;
+        }
+        if buf.len() > MAX_HEADER_BYTES {
+            return None;
+        }
+        match stream.read(&mut tmp) {
+            Ok(0) => return None,
+            Ok(n) => buf.extend_from_slice(&tmp[..n]),
+            Err(_) => return None,
+        }
+    }
+
+    let head_str = String::from_utf8_lossy(&buf[..head_end]).into_owned();
+    let mut lines = head_str.split("\r\n");
+    let first_line = lines.next()?;
+    let mut parts = first_line.split(' ');
+    let method = parts.next()?.to_string();
+    let target = parts.next()?.to_string();
+
+    let (path, query) = match target.find('?') {
+        Some(q) => (target[..q].to_string(), target[q + 1..].to_string()),
+        None => (target, String::new()),
+    };
+
+    let mut content_length: usize = 0;
+    let mut file_sizes = String::new();
+    for line in lines {
+        if let Some(colon) = line.find(':') {
+            let k = line[..colon].trim().to_ascii_lowercase();
+            let v = line[colon + 1..].trim();
+            if k == "content-length" {
+                if let Ok(len) = v.parse::<usize>() {
+                    content_length = len;
+                }
+            } else if k == "x-file-sizes" {
+                file_sizes = v.to_string();
+            }
+        }
+    }
+
+    if content_length > MAX_BODY_BYTES {
+        return None;
+    }
+
+    let mut body = Vec::with_capacity(content_length);
+    let body_start = head_end + 4;
+    if body_start < buf.len() {
+        body.extend_from_slice(&buf[body_start..]);
+    }
+    while body.len() < content_length {
+        match stream.read(&mut tmp) {
+            Ok(0) => break,
+            Ok(n) => body.extend_from_slice(&tmp[..n]),
+            Err(_) => break,
+        }
+    }
+    if body.len() > content_length {
+        body.truncate(content_length);
+    }
+
+    Some(HttpRequest {
+        method,
+        path,
+        query,
+        file_sizes,
+        body,
+    })
+}
+
+pub fn write_response(
+    stream: &mut TcpStream,
+    status: &str,
+    content_type: &str,
+    extra_header: Option<(&str, &str)>,
+    body: &[u8],
+) {
+    let mut head = format!(
+        "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n",
+        status,
+        content_type,
+        body.len()
+    );
+    if let Some((k, v)) = extra_header {
+        let clean_v = v.replace('\r', " ").replace('\n', " | ");
+        head.push_str(&format!("{}: {}\r\n", k, clean_v));
+    }
+    head.push_str("\r\n");
+    let _ = stream.write_all(head.as_bytes());
+    let _ = stream.write_all(body);
+    let _ = stream.flush();
+}

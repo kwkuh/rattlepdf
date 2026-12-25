@@ -1,0 +1,408 @@
+#![dialect(Rust)]
+#![targets("x86_64-linux")]
+
+mod http;
+mod pdf_ops;
+
+use std::env;
+use std::fs;
+use std::net::{TcpListener, TcpStream};
+use std::process;
+
+const UI_HTML: &str = include_str!("assets/index.html");
+
+fn print_usage() {
+    println!("RattlePDF v0.1.0 - Offline Verified PDF Swiss-Army Knife (written in Anthropic Rattle)");
+    println!("");
+    println!("USAGE:");
+    println!("  rattlepdf                              Start offline Web UI on http://127.0.0.1:7070");
+    println!("  rattlepdf serve [--port 7070]          Start offline Web UI on a custom port");
+    println!("  rattlepdf info <in.pdf>                Inspect PDF structure, metadata & security triggers");
+    println!("  rattlepdf redact <in.pdf> <out.pdf> <term1> [term2 ...]");
+    println!("                                         Formally verified byte-level secret redaction");
+    println!("  rattlepdf sanitize <in.pdf> <out.pdf>  Neutralize /JavaScript, /OpenAction, /Launch & metadata");
+    println!("  rattlepdf merge <out.pdf> <a.pdf> <b.pdf> [c.pdf ...]");
+    println!("                                         Merge multiple PDFs into one clean document");
+    println!("  rattlepdf split <in.pdf> <pages> <out.pdf>");
+    println!("                                         Extract pages (e.g. 1-3,5) with verified bounds");
+    println!("  rattlepdf rotate <in.pdf> <deg> <out.pdf> [pages]");
+    println!("                                         Rotate pages by 90/180/270 deg (default: all)");
+}
+
+fn handle_http(mut stream: TcpStream) {
+    let req = match http::read_request(&mut stream) {
+        Some(r) => r,
+        None => return,
+    };
+
+    if req.method == "GET" && (req.path == "/" || req.path == "/index.html") {
+        http::write_response(
+            &mut stream,
+            "200 OK",
+            "text/html; charset=utf-8",
+            None,
+            UI_HTML.as_bytes(),
+        );
+        return;
+    }
+
+    if req.method == "GET" && req.path == "/api/health" {
+        http::write_response(
+            &mut stream,
+            "200 OK",
+            "application/json",
+            None,
+            b"{\"status\":\"ok\",\"engine\":\"rattlepdf\",\"version\":\"0.1.0\"}",
+        );
+        return;
+    }
+
+    if req.method != "POST" {
+        http::write_response(
+            &mut stream,
+            "404 Not Found",
+            "text/plain; charset=utf-8",
+            None,
+            b"Not Found",
+        );
+        return;
+    }
+
+    if req.path == "/api/inspect" {
+        match pdf_ops::inspect_pdf(&req.body) {
+            Ok(report) => http::write_response(
+                &mut stream,
+                "200 OK",
+                "text/plain; charset=utf-8",
+                None,
+                report.as_bytes(),
+            ),
+            Err(e) => http::write_response(
+                &mut stream,
+                "400 Bad Request",
+                "text/plain; charset=utf-8",
+                None,
+                e.as_bytes(),
+            ),
+        }
+        return;
+    }
+
+    if req.path == "/api/redact" {
+        let raw_terms = http::query_param(&req.query, "terms").unwrap_or_default();
+        let mut terms: Vec<String> = Vec::new();
+        for line in raw_terms.split('\n') {
+            let t = line.trim();
+            if !t.is_empty() {
+                terms.push(t.to_string());
+            }
+        }
+        match pdf_ops::redact_pdf(&req.body, &terms) {
+            Ok((out, receipt)) => http::write_response(
+                &mut stream,
+                "200 OK",
+                "application/pdf",
+                Some(("X-Rattle-Receipt", &receipt)),
+                &out,
+            ),
+            Err(e) => http::write_response(
+                &mut stream,
+                "400 Bad Request",
+                "text/plain; charset=utf-8",
+                None,
+                e.as_bytes(),
+            ),
+        }
+        return;
+    }
+
+    if req.path == "/api/sanitize" {
+        match pdf_ops::sanitize_pdf(&req.body) {
+            Ok((out, receipt)) => http::write_response(
+                &mut stream,
+                "200 OK",
+                "application/pdf",
+                Some(("X-Rattle-Receipt", &receipt)),
+                &out,
+            ),
+            Err(e) => http::write_response(
+                &mut stream,
+                "400 Bad Request",
+                "text/plain; charset=utf-8",
+                None,
+                e.as_bytes(),
+            ),
+        }
+        return;
+    }
+
+    if req.path == "/api/split" {
+        let pages = http::query_param(&req.query, "pages").unwrap_or_else(|| "1".to_string());
+        match pdf_ops::split_pdf(&req.body, &pages) {
+            Ok((out, receipt)) => http::write_response(
+                &mut stream,
+                "200 OK",
+                "application/pdf",
+                Some(("X-Rattle-Receipt", &receipt)),
+                &out,
+            ),
+            Err(e) => http::write_response(
+                &mut stream,
+                "400 Bad Request",
+                "text/plain; charset=utf-8",
+                None,
+                e.as_bytes(),
+            ),
+        }
+        return;
+    }
+
+    if req.path == "/api/rotate" {
+        let deg_str = http::query_param(&req.query, "deg").unwrap_or_else(|| "90".to_string());
+        let deg: u32 = deg_str.parse().unwrap_or(90);
+        let pages = http::query_param(&req.query, "pages").unwrap_or_else(|| "all".to_string());
+        match pdf_ops::rotate_pdf(&req.body, deg, &pages) {
+            Ok((out, receipt)) => http::write_response(
+                &mut stream,
+                "200 OK",
+                "application/pdf",
+                Some(("X-Rattle-Receipt", &receipt)),
+                &out,
+            ),
+            Err(e) => http::write_response(
+                &mut stream,
+                "400 Bad Request",
+                "text/plain; charset=utf-8",
+                None,
+                e.as_bytes(),
+            ),
+        }
+        return;
+    }
+
+    if req.path == "/api/merge" {
+        let mut slices: Vec<&[u8]> = Vec::new();
+        let mut off: usize = 0;
+        for part in req.file_sizes.split(',') {
+            let p = part.trim();
+            if p.is_empty() {
+                continue;
+            }
+            if let Ok(sz) = p.parse::<usize>() {
+                if off + sz <= req.body.len() {
+                    slices.push(&req.body[off..off + sz]);
+                    off += sz;
+                }
+            }
+        }
+        match pdf_ops::merge_pdfs(&slices) {
+            Ok((out, receipt)) => http::write_response(
+                &mut stream,
+                "200 OK",
+                "application/pdf",
+                Some(("X-Rattle-Receipt", &receipt)),
+                &out,
+            ),
+            Err(e) => http::write_response(
+                &mut stream,
+                "400 Bad Request",
+                "text/plain; charset=utf-8",
+                None,
+                e.as_bytes(),
+            ),
+        }
+        return;
+    }
+
+    http::write_response(
+        &mut stream,
+        "404 Not Found",
+        "text/plain; charset=utf-8",
+        None,
+        b"Unknown API route",
+    );
+}
+
+fn run_server(port: u16) {
+    let addr = format!("127.0.0.1:{}", port);
+    let listener = match TcpListener::bind(&addr) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("error: failed to bind {}: {}", addr, e);
+            process::exit(1);
+        }
+    };
+    println!("RattlePDF offline Web UI listening at http://{}", addr);
+    println!("Press Ctrl+C to stop. All files stay 100% on your machine.");
+    for incoming in listener.incoming() {
+        if let Ok(stream) = incoming {
+            handle_http(stream);
+        }
+    }
+}
+
+fn read_file_or_exit(path: &str) -> Vec<u8> {
+    match fs::read(path) {
+        Ok(b) => b,
+        Err(e) => {
+            eprintln!("error: cannot read '{}': {}", path, e);
+            process::exit(1);
+        }
+    }
+}
+
+fn write_file_or_exit(path: &str, data: &[u8]) {
+    if let Err(e) = fs::write(path, data) {
+        eprintln!("error: cannot write '{}': {}", path, e);
+        process::exit(1);
+    }
+}
+
+fn main() {
+    let args: Vec<String> = env::args().collect();
+    if args.len() <= 1 {
+        run_server(7070);
+        return;
+    }
+
+    let cmd = args[1].as_str();
+    match cmd {
+        "-h" | "--help" | "help" => print_usage(),
+        "serve" => {
+            let mut port: u16 = 7070;
+            if args.len() >= 4 && args[2] == "--port" {
+                port = args[3].parse().unwrap_or(7070);
+            } else if args.len() >= 3 {
+                port = args[2].parse().unwrap_or(7070);
+            }
+            run_server(port);
+        }
+        "info" | "inspect" => {
+            if args.len() < 3 {
+                eprintln!("usage: rattlepdf info <in.pdf>");
+                process::exit(2);
+            }
+            let data = read_file_or_exit(&args[2]);
+            match pdf_ops::inspect_pdf(&data) {
+                Ok(report) => print!("{}", report),
+                Err(e) => {
+                    eprintln!("error: {}", e);
+                    process::exit(1);
+                }
+            }
+        }
+        "redact" => {
+            if args.len() < 5 {
+                eprintln!("usage: rattlepdf redact <in.pdf> <out.pdf> <term1> [term2 ...]");
+                process::exit(2);
+            }
+            let data = read_file_or_exit(&args[2]);
+            let mut terms: Vec<String> = Vec::new();
+            let mut i = 4;
+            while i < args.len() {
+                terms.push(args[i].clone());
+                i += 1;
+            }
+            match pdf_ops::redact_pdf(&data, &terms) {
+                Ok((out, receipt)) => {
+                    write_file_or_exit(&args[3], &out);
+                    println!("{}", receipt);
+                }
+                Err(e) => {
+                    eprintln!("error: {}", e);
+                    process::exit(1);
+                }
+            }
+        }
+        "sanitize" | "strip-meta" => {
+            if args.len() < 4 {
+                eprintln!("usage: rattlepdf sanitize <in.pdf> <out.pdf>");
+                process::exit(2);
+            }
+            let data = read_file_or_exit(&args[2]);
+            match pdf_ops::sanitize_pdf(&data) {
+                Ok((out, receipt)) => {
+                    write_file_or_exit(&args[3], &out);
+                    println!("{}", receipt);
+                }
+                Err(e) => {
+                    eprintln!("error: {}", e);
+                    process::exit(1);
+                }
+            }
+        }
+        "merge" => {
+            if args.len() < 5 {
+                eprintln!("usage: rattlepdf merge <out.pdf> <a.pdf> <b.pdf> [c.pdf ...]");
+                process::exit(2);
+            }
+            let mut bufs: Vec<Vec<u8>> = Vec::new();
+            let mut i = 3;
+            while i < args.len() {
+                bufs.push(read_file_or_exit(&args[i]));
+                i += 1;
+            }
+            let mut slices: Vec<&[u8]> = Vec::new();
+            let mut k = 0;
+            while k < bufs.len() {
+                slices.push(&bufs[k]);
+                k += 1;
+            }
+            match pdf_ops::merge_pdfs(&slices) {
+                Ok((out, receipt)) => {
+                    write_file_or_exit(&args[2], &out);
+                    println!("{}", receipt);
+                }
+                Err(e) => {
+                    eprintln!("error: {}", e);
+                    process::exit(1);
+                }
+            }
+        }
+        "split" | "extract" => {
+            if args.len() < 5 {
+                eprintln!("usage: rattlepdf split <in.pdf> <pages> <out.pdf>");
+                process::exit(2);
+            }
+            let data = read_file_or_exit(&args[2]);
+            match pdf_ops::split_pdf(&data, &args[3]) {
+                Ok((out, receipt)) => {
+                    write_file_or_exit(&args[4], &out);
+                    println!("{}", receipt);
+                }
+                Err(e) => {
+                    eprintln!("error: {}", e);
+                    process::exit(1);
+                }
+            }
+        }
+        "rotate" => {
+            if args.len() < 5 {
+                eprintln!("usage: rattlepdf rotate <in.pdf> <deg> <out.pdf> [pages]");
+                process::exit(2);
+            }
+            let data = read_file_or_exit(&args[2]);
+            let deg: u32 = args[3].parse().unwrap_or(90);
+            let pages = if args.len() >= 6 {
+                args[5].as_str()
+            } else {
+                "all"
+            };
+            match pdf_ops::rotate_pdf(&data, deg, pages) {
+                Ok((out, receipt)) => {
+                    write_file_or_exit(&args[4], &out);
+                    println!("{}", receipt);
+                }
+                Err(e) => {
+                    eprintln!("error: {}", e);
+                    process::exit(1);
+                }
+            }
+        }
+        _ => {
+            eprintln!("error: unknown command '{}'", cmd);
+            print_usage();
+            process::exit(2);
+        }
+    }
+}

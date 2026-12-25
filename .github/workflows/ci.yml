@@ -1,0 +1,39 @@
+name: CI & Formal Verification
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  release:
+    types: [published]
+
+jobs:
+  verify-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rattle 0.2.0 Toolchain
+        uses: rattle-tools/setup-rattle@v1
+        with:
+          version: "0.2.0"
+
+      - name: Verify AnTT formal proofs (pdf_core)
+        run: bazel build //crates/pdf_core:pdf_core
+
+      - name: Build single-binary rattlepdf (O3)
+        run: bazel build //:rattlepdf
+
+      - name: Smoke test CLI & verified redaction on real PDF
+        run: |
+          BIN=./bazel-bin/rattlepdf
+          ls -lh "$BIN"
+          "$BIN" --help
+          python3 tests/smoke_test.py "$BIN"
+
+      - name: Upload Linux x86-64 binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: rattlepdf-linux-x86_64
+          path: bazel-bin/rattlepdf

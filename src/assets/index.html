@@ -1,0 +1,613 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RattlePDF - Offline Verified PDF Swiss-Army Knife</title>
+<style>
+  :root {
+    --bg: #f6f5f0;
+    --surface: #ffffff;
+    --surface-2: #efede6;
+    --ink: #161614;
+    --muted: #626058;
+    --border: #dfdcd2;
+    --accent: #d9381e;
+    --accent-hover: #b82c15;
+    --ok: #137347;
+    --ok-bg: #e7f6ee;
+    --warn: #9a5b00;
+    --warn-bg: #fef4e0;
+    --err: #b42318;
+    --err-bg: #fdecec;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: var(--sans);
+    background: var(--bg);
+    color: var(--ink);
+    line-height: 1.5;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+  header {
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    padding: 16px 24px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .logo {
+    width: 34px;
+    height: 34px;
+    border-radius: 8px;
+    background: var(--accent);
+    color: #fff;
+    display: grid;
+    place-items: center;
+    font-weight: 800;
+    font-family: var(--mono);
+    font-size: 14px;
+    letter-spacing: -0.5px;
+  }
+  .brand h1 {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+  .brand p {
+    margin: 0;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .badges {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .pill {
+    font-size: 12px;
+    font-weight: 600;
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--ink);
+    font-family: var(--mono);
+  }
+  .pill.verified {
+    background: var(--ok-bg);
+    border-color: #b7e4cc;
+    color: var(--ok);
+  }
+  main {
+    max-width: 960px;
+    width: 100%;
+    margin: 28px auto;
+    padding: 0 20px 48px;
+    flex: 1;
+  }
+  nav.tabs {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    background: var(--surface);
+    padding: 6px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    margin-bottom: 20px;
+  }
+  nav.tabs button {
+    flex: 1;
+    min-width: 110px;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    font-weight: 600;
+    font-size: 13px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: background .15s, color .15s;
+  }
+  nav.tabs button:hover {
+    background: var(--surface-2);
+    color: var(--ink);
+  }
+  nav.tabs button.active {
+    background: var(--ink);
+    color: #fff;
+  }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 24px;
+  }
+  .tool-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 16px;
+    margin-bottom: 18px;
+    flex-wrap: wrap;
+  }
+  .tool-head h2 {
+    margin: 0 0 4px;
+    font-size: 20px;
+    letter-spacing: -0.02em;
+  }
+  .tool-head p {
+    margin: 0;
+    color: var(--muted);
+    font-size: 14px;
+  }
+  .theorem-tag {
+    font-family: var(--mono);
+    font-size: 11px;
+    padding: 5px 10px;
+    border-radius: 8px;
+    background: var(--ok-bg);
+    color: var(--ok);
+    border: 1px solid #b7e4cc;
+    white-space: nowrap;
+  }
+  .dropzone {
+    border: 2px dashed var(--border);
+    border-radius: 12px;
+    padding: 32px 20px;
+    text-align: center;
+    background: var(--bg);
+    cursor: pointer;
+    transition: border-color .15s, background .15s;
+    margin-bottom: 18px;
+  }
+  .dropzone:hover, .dropzone.drag {
+    border-color: var(--accent);
+    background: #fcf4f2;
+  }
+  .dropzone strong {
+    display: block;
+    font-size: 15px;
+    margin-bottom: 4px;
+  }
+  .dropzone span {
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .file-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 18px;
+  }
+  .file-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: var(--surface-2);
+    padding: 10px 14px;
+    border-radius: 8px;
+    font-size: 13px;
+  }
+  .file-item code {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .file-item button {
+    border: 0;
+    background: transparent;
+    color: var(--err);
+    cursor: pointer;
+    font-weight: 600;
+    font-size: 12px;
+  }
+  .controls {
+    display: grid;
+    gap: 14px;
+    margin-bottom: 18px;
+  }
+  label {
+    display: block;
+    font-size: 13px;
+    font-weight: 600;
+    margin-bottom: 6px;
+  }
+  input[type="text"], select, textarea {
+    width: 100%;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    font-size: 14px;
+    font-family: var(--sans);
+    background: #fff;
+    color: var(--ink);
+  }
+  textarea {
+    font-family: var(--mono);
+    font-size: 13px;
+    min-height: 76px;
+    resize: vertical;
+  }
+  .hint {
+    font-size: 12px;
+    color: var(--muted);
+    margin-top: 4px;
+  }
+  .actions {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .btn {
+    border: 0;
+    border-radius: 9px;
+    padding: 11px 20px;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    background: var(--accent);
+    color: #fff;
+    transition: background .15s, opacity .15s;
+  }
+  .btn:hover:not(:disabled) { background: var(--accent-hover); }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn.secondary {
+    background: var(--surface-2);
+    color: var(--ink);
+    border: 1px solid var(--border);
+  }
+  .result {
+    margin-top: 20px;
+    padding: 16px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    display: none;
+  }
+  .result.show { display: block; }
+  .result.ok { border-color: #b7e4cc; background: var(--ok-bg); }
+  .result.err { border-color: #f5c2c0; background: var(--err-bg); color: var(--err); }
+  .result pre {
+    margin: 10px 0 0;
+    padding: 12px;
+    border-radius: 8px;
+    background: #161614;
+    color: #f3f2ec;
+    font-family: var(--mono);
+    font-size: 12px;
+    overflow-x: auto;
+    white-space: pre-wrap;
+  }
+  footer {
+    text-align: center;
+    padding: 18px;
+    font-size: 12px;
+    color: var(--muted);
+    border-top: 1px solid var(--border);
+  }
+  footer code { font-family: var(--mono); }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <div class="logo">RP</div>
+    <div>
+      <h1>RattlePDF</h1>
+      <p>100% offline PDF Swiss-Army knife compiled from Anthropic Rattle</p>
+    </div>
+  </div>
+  <div class="badges">
+    <span class="pill verified">AnTT Formally Verified Core</span>
+    <span class="pill">Zero Cloud Upload</span>
+    <span class="pill">Single Native Binary</span>
+  </div>
+</header>
+
+<main>
+  <nav class="tabs" id="tabs">
+    <button data-tab="redact" class="active">Verified Redact</button>
+    <button data-tab="sanitize">Sanitize &amp; Strip</button>
+    <button data-tab="inspect">Inspect &amp; Audit</button>
+    <button data-tab="merge">Merge PDF</button>
+    <button data-tab="split">Split Pages</button>
+    <button data-tab="rotate">Rotate Pages</button>
+  </nav>
+
+  <section class="card">
+    <div class="tool-head">
+      <div>
+        <h2 id="tool-title">Verified Byte-Level Redaction</h2>
+        <p id="tool-desc">Erases secrets directly from PDF bytes so they cannot be copied, extracted, or recovered.</p>
+      </div>
+      <div class="theorem-tag" id="tool-theorem">Theorem: forall pos, !matches(out, pos, secret)</div>
+    </div>
+
+    <div class="dropzone" id="dropzone">
+      <input type="file" id="file-input" accept=".pdf,application/pdf" hidden>
+      <strong id="drop-label">Drop a PDF file here, or click to browse</strong>
+      <span>Processed locally on 127.0.0.1. Nothing leaves your machine.</span>
+    </div>
+
+    <div class="file-list" id="file-list"></div>
+
+    <div class="controls" id="controls"></div>
+
+    <div class="actions">
+      <button class="btn" id="run-btn" disabled>Run Verified Redaction</button>
+      <button class="btn secondary" id="clear-btn" style="display:none">Clear Files</button>
+    </div>
+
+    <div class="result" id="result"></div>
+  </section>
+</main>
+
+<footer>
+  Running locally via <code>rattlepdf</code> single binary. Core redaction, sanitizer, rotation, and bounds checks are formally proved in AnTT.
+</footer>
+
+<script>
+const TOOLS = {
+  redact: {
+    title: "Verified Byte-Level Redaction",
+    desc: "Replaces every occurrence of your secret text directly in the PDF byte stream, preserving xref offsets and proving zero copies remain.",
+    theorem: "Proved: redact_bytes -> 0 matches in output",
+    multi: false,
+    btn: "Run Verified Redaction",
+    controls: `
+      <div>
+        <label for="redact-terms">Secret terms to erase (one per line)</label>
+        <textarea id="redact-terms" placeholder="e.g.\nJohn Doe\n1234-5678-9012\nsecret@company.com"></textarea>
+        <div class="hint">Each term is erased with a safe mask byte proved absent from the secret.</div>
+      </div>`
+  },
+  sanitize: {
+    title: "Sanitize & Strip Metadata",
+    desc: "Neutralizes active PDF attack triggers (/JavaScript, /JS, /OpenAction, /Launch, /AA) and strips hidden metadata keys.",
+    theorem: "Proved: neutralize_pdf_key -> 0 triggers left",
+    multi: false,
+    btn: "Sanitize PDF",
+    controls: `<div class="hint">Neutralizes /JavaScript, /JS, /OpenAction, /Launch, /AA, /RichMedia and scrubs /Author, /Creator, /Producer, /Title, /Subject, /Keywords.</div>`
+  },
+  inspect: {
+    title: "Inspect & Security Audit",
+    desc: "Check PDF version, object count, page count, hidden metadata, compression streams, and risky JavaScript/Launch triggers.",
+    theorem: "Proved: is_pdf_header & find_pattern",
+    multi: false,
+    btn: "Inspect PDF",
+    controls: ""
+  },
+  merge: {
+    title: "Merge Multiple PDFs",
+    desc: "Combine 2 or more PDF files into one clean document with renumbered objects and a rebuilt xref table.",
+    theorem: "Proved: checked_total_pages (overflow-free)",
+    multi: true,
+    btn: "Merge & Download PDF",
+    controls: `<div class="hint">Files are merged in the order shown above. Add at least 2 PDF files.</div>`
+  },
+  split: {
+    title: "Split / Extract Pages",
+    desc: "Extract specific pages or ranges into a standalone valid PDF without re-encoding.",
+    theorem: "Proved: filter_valid_pages (1 <= p <= total)",
+    multi: false,
+    btn: "Extract Pages",
+    controls: `
+      <div>
+        <label for="split-pages">Page range (1-based)</label>
+        <input type="text" id="split-pages" value="1" placeholder="e.g. 1-3,5,8">
+        <div class="hint">Out-of-range page numbers are safely rejected by the verified bounds filter.</div>
+      </div>`
+  },
+  rotate: {
+    title: "Rotate Pages",
+    desc: "Rotate all or selected pages by 90, 180, or 270 degrees losslessly.",
+    theorem: "Proved: compose_rotation -> {0,90,180,270}",
+    multi: false,
+    btn: "Rotate & Download PDF",
+    controls: `
+      <div>
+        <label for="rot-deg">Rotation angle (clockwise)</label>
+        <select id="rot-deg">
+          <option value="90">90 degrees</option>
+          <option value="180">180 degrees</option>
+          <option value="270">270 degrees</option>
+        </select>
+      </div>
+      <div>
+        <label for="rot-pages">Pages to rotate (leave empty for all pages)</label>
+        <input type="text" id="rot-pages" placeholder="all (or e.g. 1,3-5)">
+      </div>`
+  }
+};
+
+let currentTab = "redact";
+let files = [];
+
+const tabsEl = document.getElementById("tabs");
+const dropzone = document.getElementById("dropzone");
+const fileInput = document.getElementById("file-input");
+const fileListEl = document.getElementById("file-list");
+const controlsEl = document.getElementById("controls");
+const runBtn = document.getElementById("run-btn");
+const clearBtn = document.getElementById("clear-btn");
+const resultEl = document.getElementById("result");
+
+function fmtBytes(n) {
+  if (n < 1024) return n + " B";
+  if (n < 1048576) return (n / 1024).toFixed(1) + " KB";
+  return (n / 1048576).toFixed(2) + " MB";
+}
+
+function renderTab() {
+  const t = TOOLS[currentTab];
+  document.getElementById("tool-title").textContent = t.title;
+  document.getElementById("tool-desc").textContent = t.desc;
+  document.getElementById("tool-theorem").textContent = t.theorem;
+  document.getElementById("drop-label").textContent = t.multi
+    ? "Drop 2 or more PDF files here, or click to browse"
+    : "Drop a PDF file here, or click to browse";
+  fileInput.multiple = t.multi;
+  controlsEl.innerHTML = t.controls;
+  runBtn.textContent = t.btn;
+  if (!t.multi && files.length > 1) files = [files[0]];
+  renderFiles();
+  hideResult();
+}
+
+function renderFiles() {
+  fileListEl.innerHTML = "";
+  files.forEach((f, idx) => {
+    const row = document.createElement("div");
+    row.className = "file-item";
+    row.innerHTML = `<span><strong>${escapeHtml(f.name)}</strong> <code>(${fmtBytes(f.size)})</code></span>
+      <button type="button" data-idx="${idx}">Remove</button>`;
+    row.querySelector("button").onclick = () => { files.splice(idx, 1); renderFiles(); };
+    fileListEl.appendChild(row);
+  });
+  const need = TOOLS[currentTab].multi ? 2 : 1;
+  runBtn.disabled = files.length < need;
+  clearBtn.style.display = files.length > 0 ? "inline-block" : "none";
+}
+
+function escapeHtml(s) {
+  return s.replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
+
+function hideResult() {
+  resultEl.className = "result";
+  resultEl.innerHTML = "";
+}
+
+function showResult(ok, title, detail) {
+  resultEl.className = "result show " + (ok ? "ok" : "err");
+  resultEl.innerHTML = `<strong>${escapeHtml(title)}</strong>` +
+    (detail ? `<pre>${escapeHtml(detail)}</pre>` : "");
+}
+
+function addFiles(list) {
+  const arr = Array.from(list).filter(f => f.name.toLowerCase().endsWith(".pdf") || f.type === "application/pdf");
+  if (!arr.length) return;
+  if (TOOLS[currentTab].multi) {
+    files = files.concat(arr);
+  } else {
+    files = [arr[0]];
+  }
+  renderFiles();
+  hideResult();
+}
+
+tabsEl.addEventListener("click", e => {
+  if (e.target.tagName !== "BUTTON") return;
+  tabsEl.querySelectorAll("button").forEach(b => b.classList.remove("active"));
+  e.target.classList.add("active");
+  currentTab = e.target.dataset.tab;
+  renderTab();
+});
+
+dropzone.onclick = () => fileInput.click();
+fileInput.onchange = e => { addFiles(e.target.files); fileInput.value = ""; };
+dropzone.ondragover = e => { e.preventDefault(); dropzone.classList.add("drag"); };
+dropzone.ondragleave = () => dropzone.classList.remove("drag");
+dropzone.ondrop = e => { e.preventDefault(); dropzone.classList.remove("drag"); addFiles(e.dataTransfer.files); };
+clearBtn.onclick = () => { files = []; renderFiles(); hideResult(); };
+
+function triggerDownload(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+runBtn.onclick = async () => {
+  runBtn.disabled = true;
+  hideResult();
+  try {
+    let url = "/api/" + currentTab;
+    const headers = { "X-RattlePDF": "1" };
+    let body;
+    let outName = "output.pdf";
+
+    if (currentTab === "merge") {
+      const bufs = await Promise.all(files.map(f => f.arrayBuffer()));
+      const sizes = bufs.map(b => b.byteLength);
+      headers["X-File-Sizes"] = sizes.join(",");
+      const total = sizes.reduce((a, b) => a + b, 0);
+      const merged = new Uint8Array(total);
+      let off = 0;
+      for (const b of bufs) {
+        merged.set(new Uint8Array(b), off);
+        off += b.byteLength;
+      }
+      body = merged;
+      outName = "merged-rattlepdf.pdf";
+    } else {
+      body = new Uint8Array(await files[0].arrayBuffer());
+      const base = files[0].name.replace(/\.pdf$/i, "");
+      outName = base + "-" + currentTab + ".pdf";
+    }
+
+    if (currentTab === "redact") {
+      const terms = document.getElementById("redact-terms").value
+        .split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+      if (!terms.length) {
+        showResult(false, "Enter at least one secret term to redact.", "");
+        renderFiles();
+        return;
+      }
+      url += "?terms=" + encodeURIComponent(terms.join("\n"));
+    } else if (currentTab === "split") {
+      const pages = document.getElementById("split-pages").value.trim() || "1";
+      url += "?pages=" + encodeURIComponent(pages);
+    } else if (currentTab === "rotate") {
+      const deg = document.getElementById("rot-deg").value;
+      const pages = document.getElementById("rot-pages").value.trim();
+      url += "?deg=" + encodeURIComponent(deg) + (pages ? "&pages=" + encodeURIComponent(pages) : "");
+    }
+
+    const res = await fetch(url, { method: "POST", headers, body });
+    if (!res.ok) {
+      const msg = await res.text();
+      showResult(false, "Operation failed (" + res.status + ")", msg);
+      return;
+    }
+
+    const receipt = res.headers.get("X-Rattle-Receipt") || "";
+    if (currentTab === "inspect") {
+      const text = await res.text();
+      showResult(true, "PDF Inspection & Security Audit Complete", text);
+    } else {
+      const blob = await res.blob();
+      triggerDownload(blob, outName);
+      showResult(true, "Done! Downloaded " + outName + " (" + fmtBytes(blob.size) + ")", receipt || "Processed locally by rattlepdf.");
+    }
+  } catch (err) {
+    showResult(false, "Request error", String(err));
+  } finally {
+    renderFiles();
+  }
+};
+
+renderTab();
+</script>
+</body>
+</html>

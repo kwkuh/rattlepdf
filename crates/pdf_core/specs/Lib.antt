@@ -1,0 +1,41 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+abbrev pub is_pdf_header : List ℕ → Bool
+is_pdf_header (b0 ∷ b1 ∷ b2 ∷ b3 ∷ b4 ∷ _) =
+  eqb b0 37 && eqb b1 80 && eqb b2 68 && eqb b3 70 && eqb b4 45
+is_pdf_header _ = false
+
+abbrev pub valid_pages : ℕ → List ℕ → List ℕ
+valid_pages _ [] = []
+valid_pages total (p ∷ rest) =
+  cond (leb 1 p && leb p total) [ p ] [] ++ valid_pages total rest
+
+abbrev pub matches_at : List ℕ → ℕ → List ℕ → Type 0
+matches_at hay idx pat =
+  (idx + length pat ≤ length hay) ×
+  ((k : ℕ) → k < length pat → get_elem? hay (idx + k) ≡ get_elem? pat k)
+
+abbrev pub redact_inv : List ℕ → List ℕ → List ℕ → ℕ → ℕ → Type 0
+redact_inv out buf needle mask bound =
+  (j : ℕ) → j < bound →
+    (get_elem? out j ≡ Some mask) ⊎
+    ((get_elem? out j ≡ get_elem? buf j) × ¬ (matches_at buf j needle))
+
+abbrev pub neutralize_inv : List ℕ → List ℕ → List ℕ → ℕ → ℕ → Type 0
+neutralize_inv out buf token mask bound =
+  (j : ℕ) → j < bound →
+    (get_elem? out j ≡ Some mask) ⊎
+    ((get_elem? out j ≡ Some 47) × (get_elem? out (j + 1) ≡ Some mask) × (j + 1 < bound)) ⊎
+    ((get_elem? out j ≡ get_elem? buf j) × ¬ (matches_at buf j token))

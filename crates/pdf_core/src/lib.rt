@@ -1,0 +1,266 @@
+#![targets("x86_64-linux")]
+
+ghost { from native.List use get_elem? as item_at };
+
+/// Checks whether `data` starts with the standard `%PDF-` header (5 bytes).
+#[total]
+pub fn is_pdf_header(buf: &[u8]) -> bool
+    ensures { result ≡ specs.is_pdf_header buf.now }
+{
+    if buf.len() < 5 {
+        return false;
+    }
+    buf[0] == 37 && buf[1] == 80 && buf[2] == 68 && buf[3] == 70 && buf[4] == 45
+}
+
+/// Normalizes any non-negative degree into a valid PDF `/Rotate` value in {0, 90, 180, 270}.
+#[total]
+pub fn normalize_rotation(deg: u32) -> u32
+    ensures valid { (result < 360) × (result % 90 ≡ 0) }
+    ensures value { result ≡ ((deg / 90) % 4) * 90 }
+{
+    ((deg / 90) % 4) * 90
+}
+
+/// Composes two PDF page rotations without integer overflow, always yielding {0, 90, 180, 270}.
+#[total]
+pub fn compose_rotation(current_deg: u32, delta_deg: u32) -> u32
+    ensures valid { (result < 360) × (result % 90 ≡ 0) }
+    ensures value { result ≡ ((((current_deg / 90) % 4) + ((delta_deg / 90) % 4)) % 4) * 90 }
+{
+    let a = (current_deg / 90) % 4;
+    let b = (delta_deg / 90) % 4;
+    ((a + b) % 4) * 90
+}
+
+/// Overflow-safe page count addition when merging two PDF documents.
+#[total]
+pub fn checked_total_pages(a: usize, b: usize) -> Option<usize>
+    ensures ok { (total : ℕ) → result ≡ Some total → total ≡ a + b }
+{
+    if a > usize::MAX - b {
+        None
+    } else {
+        Some(a + b)
+    }
+}
+
+/// Filters user-requested 1-based page numbers to those strictly within `1..=total_pages`.
+#[total]
+pub fn filter_valid_pages(total_pages: usize, requested: &[usize]) -> Vec<usize>
+    ensures { result ≡ specs.valid_pages total_pages requested.now }
+{
+    let mut kept: Vec<usize> = Vec::new();
+    for &p in requested {
+        if p >= 1 && p <= total_pages {
+            kept.push(p);
+        }
+    }
+    kept
+}
+
+/// Returns `true` iff `byte` does not appear anywhere in `needle`.
+#[total]
+pub fn byte_absent(needle: &[u8], byte: u8) -> bool
+    ensures absent { result ≡ true → (k : ℕ) → item_at needle.now k ≢ Some byte }
+{
+    let mut i: usize = 0;
+    while i < needle.len() {
+        if needle[i] == byte {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Selects a mask byte guaranteed absent from `needle`, or `None` if all 256 byte values appear.
+/// Prefers readable ASCII redaction characters (`*`, `_`, ` `, `#`, `X`, `.`) first.
+#[total]
+pub fn pick_safe_mask(needle: &[u8]) -> Option<u8>
+    ensures fresh { (m : ℕ) → result ≡ Some m → (k : ℕ) → item_at needle.now k ≢ Some m }
+{
+    if byte_absent(needle, 42) { return Some(42); }  // '*'
+    if byte_absent(needle, 95) { return Some(95); }  // '_'
+    if byte_absent(needle, 32) { return Some(32); }  // ' '
+    if byte_absent(needle, 35) { return Some(35); }  // '#'
+    if byte_absent(needle, 88) { return Some(88); }  // 'X'
+    if byte_absent(needle, 46) { return Some(46); }  // '.'
+    let mut c: usize = 0;
+    while c < 256 {
+        let b = c as u8;
+        if byte_absent(needle, b) {
+            return Some(b);
+        }
+        c += 1;
+    }
+    None
+}
+
+/// Returns `true` iff `needle` matches `data` starting at offset `pos`.
+#[total]
+pub fn match_at(buf: &[u8], idx: usize, needle: &[u8]) -> bool
+    ensures yes { result ≡ true → specs.matches_at buf.now idx needle.now }
+    ensures no { result ≡ false → ¬ (specs.matches_at buf.now idx needle.now) }
+{
+    if needle.len() > buf.len() {
+        return false;
+    }
+    if idx > buf.len() - needle.len() {
+        return false;
+    }
+    let mut k: usize = 0;
+    while k < needle.len() {
+        if buf[idx + k] != needle[k] {
+            return false;
+        }
+        k += 1;
+    }
+    true
+}
+
+/// Finds the first byte offset where non-empty `needle` matches `buf`, or `None` if absent.
+#[total]
+pub fn find_pattern(buf: &[u8], needle: &[u8]) -> Option<usize>
+    requires { 0 < length needle.now }
+    ensures hit { (idx : ℕ) → result ≡ Some idx → specs.matches_at buf.now idx needle.now }
+    ensures miss { result ≡ None → (idx : ℕ) → ¬ (specs.matches_at buf.now idx needle.now) }
+{
+    let mut i: usize = 0;
+    while i < buf.len() {
+        if match_at(buf, i, needle) {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Verified byte-level redaction: replaces every occurrence of `needle` with `mask`,
+/// preserving exact byte length (keeping PDF xref offsets valid) and mathematically
+/// guaranteeing zero occurrences of `needle` remain anywhere in the returned bytes.
+#[total]
+pub fn redact_bytes(buf: &[u8], needle: &[u8], mask: u8) -> Vec<u8>
+    requires nonempty { 0 < length needle.now }
+    requires fresh_mask { (k : ℕ) → item_at needle.now k ≢ Some mask }
+    ensures same_len { length result ≡ length buf.now }
+    ensures redacted { (idx : ℕ) → ¬ (specs.matches_at result idx needle.now) }
+{
+    let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    while i < buf.len() {
+        if match_at(buf, i, needle) {
+            let mut k: usize = 0;
+            while k < needle.len() {
+                out.push(mask);
+                k += 1;
+            }
+            i += needle.len();
+        } else {
+            out.push(buf[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Verified PDF dictionary key neutralization: replaces occurrences of a dangerous PDF Name
+/// token starting with `/` (such as `/JavaScript`, `/JS`, `/OpenAction`, `/Launch`, `/AA`)
+/// with `/` followed by `mask` bytes of identical length. Keeps valid PDF dictionary syntax
+/// and exact byte length while guaranteeing zero occurrences of `token` remain in output.
+#[total]
+pub fn neutralize_pdf_key(buf: &[u8], token: &[u8], mask: u8) -> Vec<u8>
+    requires min_len { 2 ≤ length token.now }
+    requires fresh_mask { (k : ℕ) → item_at token.now k ≢ Some mask }
+    requires pdf_name { (k : ℕ) → 0 < k → item_at token.now k ≢ Some 47 }
+    ensures same_len { length result ≡ length buf.now }
+    ensures neutralized { (idx : ℕ) → ¬ (specs.matches_at result idx token.now) }
+{
+    let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    while i < buf.len() {
+        if match_at(buf, i, token) {
+            out.push(47); // '/'
+            let mut k: usize = 1;
+            while k < token.len() {
+                out.push(mask);
+                k += 1;
+            }
+            i += token.len();
+        } else {
+            out.push(buf[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Returns `true` iff byte `'/'` (47) does not occur at any index `k > 0` in `token`.
+#[total]
+pub fn no_inner_slash(token: &[u8]) -> bool
+    ensures ok { result ≡ true → (k : ℕ) → 0 < k → item_at token.now k ≢ Some 47 }
+{
+    if token.len() <= 1 {
+        return true;
+    }
+    let mut i: usize = 1;
+    while i < token.len() {
+        if token[i] == 47 {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Checked wrapper around `find_pattern` requiring no static preconditions at the call site.
+#[total]
+pub fn try_find_pattern(buf: &[u8], needle: &[u8]) -> Option<usize>
+    ensures hit { (idx : ℕ) → result ≡ Some idx → specs.matches_at buf.now idx needle.now }
+{
+    if needle.len() == 0 {
+        return None;
+    }
+    find_pattern(buf, needle)
+}
+
+/// Checked wrapper around `pick_safe_mask` + `redact_bytes`.
+/// When `Some((out, mask))` is returned, `out` is formally proved to have identical byte length
+/// and zero remaining occurrences of `needle`.
+#[total]
+pub fn try_redact_bytes(buf: &[u8], needle: &[u8]) -> Option<(Vec<u8>, u8)>
+    ensures proved {
+        (out : List ℕ) → (m : ℕ) → result ≡ Some (out, m) →
+            (length out ≡ length buf.now) × ((idx : ℕ) → ¬ (specs.matches_at out idx needle.now))
+    }
+{
+    if needle.len() == 0 {
+        return None;
+    }
+    match pick_safe_mask(needle) {
+        None => None,
+        Some(m) => Some((redact_bytes(buf, needle, m), m)),
+    }
+}
+
+/// Checked wrapper around `neutralize_pdf_key`.
+/// When `Some(out)` is returned, `out` is formally proved to have identical byte length
+/// and zero remaining occurrences of `token`.
+#[total]
+pub fn try_neutralize_pdf_key(buf: &[u8], token: &[u8], mask: u8) -> Option<Vec<u8>>
+    ensures proved {
+        (out : List ℕ) → result ≡ Some out →
+            (length out ≡ length buf.now) × ((idx : ℕ) → ¬ (specs.matches_at out idx token.now))
+    }
+{
+    if token.len() < 2 {
+        return None;
+    }
+    if !byte_absent(token, mask) {
+        return None;
+    }
+    if !no_inner_slash(token) {
+        return None;
+    }
+    Some(neutralize_pdf_key(buf, token, mask))
+}

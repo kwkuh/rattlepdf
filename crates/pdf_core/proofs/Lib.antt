@@ -1,0 +1,64 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
+from Rattle.pdf_core.crate.needs use neutralize_pdf_key-returns-clause-neutralized-goal
+from Rattle.pdf_core.specs use matches_at, neutralize_inv
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub ruleset default_tactic = (auto, with_elements, with_lists, append-nil, append_assoc, at_front, at_back, at_bound)
+
+pub neutralize_pdf_key-returns-clause-neutralized {𝓁} : neutralize_pdf_key-returns-clause-neutralized-goal {𝓁}
+neutralize_pdf_key-returns-clause-neutralized known idx m =
+  let inv = known.loop-i.invariant.2 in
+  let i_eq : known.loop-i.i ≡ length known.args.buf.now =
+    omega (known.loop-i.invariant.0, known.loop-i-test.is, known.len.ensures.value) in
+  let len_eq : length known.loop-i.out ≡ length known.args.buf.now =
+    omega (known.loop-i.invariant.1, i_eq) in
+  let idx_lt : idx < known.loop-i.i =
+    omega (m.0, known.requires.min_len, known.loop-i.invariant.1) in
+  elim (inv idx idx_lt) [
+    inl h_mask ↦
+      let e0 = m.1 0 (omega known.requires.min_len) in
+      absurd (known.requires.fresh_mask 0 (grind (h_mask, e0)))
+  | inr rest ↦ elim rest [
+      inl h_slash ↦
+        let e1 = m.1 1 (omega known.requires.min_len) in
+        absurd (known.requires.fresh_mask 1 (grind (h_slash.1, e1)))
+    | inr h_orig ↦
+        let buf_match : matches_at known.args.buf.now idx known.args.token.now =
+          ( omega (m.0, len_eq)
+          , λ k k_lt.
+              let pos_lt : idx + k < known.loop-i.i = omega (m.0, k_lt, known.loop-i.invariant.1) in
+              let ek = m.1 k k_lt in
+              elim (inv (idx + k) pos_lt) [
+                inl hm ↦ absurd (known.requires.fresh_mask k (grind (hm, ek)))
+              | inr r2 ↦ elim r2 [
+                  inl hs ↦
+                    let k_cases : (k ≡ 0) ⊎ (0 < k) = omega in
+                    elim k_cases [
+                      inl kz ↦
+                        let e1 = m.1 1 (omega known.requires.min_len) in
+                        absurd (known.requires.fresh_mask 1 (grind (hs.1, e1, kz)))
+                    | inr kp ↦
+                        absurd (known.requires.pdf_name k kp (grind (hs.0, ek)))
+                    ]
+                | inr ho ↦ grind (ho.0, ek)
+                ]
+              ]
+          ) in
+        h_orig.1 buf_match
+    ]
+  ]
