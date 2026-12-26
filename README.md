@@ -2,6 +2,8 @@
 
 **100% offline PDF Swiss-Army knife compiled into a single native binary with Anthropic's [Rattle](https://github.com/anthropics/rattle) language and machine-checked [AnTT](https://github.com/anthropics/rattle/tree/main/antt) formal proofs.**
 
+**Live browser preview (100% client-side, zero upload):** [rattle.a-i.sh/pdf](https://rattle.a-i.sh/pdf) · **Rattle Ecosystem Directory:** [rattle.a-i.sh](https://rattle.a-i.sh)
+
 No cloud uploads. No Electron. No Adobe subscription. No C/C++ parser CVEs.
 
 ---
